@@ -1,0 +1,562 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voxel trees in Skyrim</title>
+<meta name="description" content="Distant trees in Skyrim drawn as voxels, compared with the usual flat billboards, at two places and three times of day.">
+<style>
+:root {
+  color-scheme: dark;
+  --ground: #14201a;
+  --panel: #1d2d25;
+  --line: #3a5145;
+  --snow: #eef3f1;
+  --soft: #b4c5bc;
+  --dusk: #ffa98f;
+}
+* { box-sizing: border-box; min-width: 0; }
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--snow);
+  font: 17px/1.55 "Avenir Next", Avenir, "Segoe UI", "Noto Sans", sans-serif;
+  overflow-x: clip;
+}
+/* Narrower in a low window, so that a picture and its filmstrip fit on the screen together. */
+header, section, footer { width: min(1320px, 100% - 32px, max(560px, (100vh - 190px) * 16 / 9)); margin-inline: auto; }
+header { padding-block: clamp(28px, 4vw, 52px) 0; }
+h1, h2 { line-height: 1.1; margin: 0; text-wrap: balance; }
+h1 { font-size: clamp(32px, 4.6vw, 50px); }
+h2 { font-size: clamp(25px, 3vw, 34px); }
+p { margin: 0; max-width: 68ch; }
+header p { margin-top: 14px; }
+@media (min-width: 1000px) {
+  header { display: grid; grid-template-columns: 1fr 1fr; column-gap: 48px; }
+  h1 { grid-column: 1 / -1; }
+  header p { max-width: 76ch; }
+}
+section { padding-block: clamp(32px, 4.5vw, 60px); }
+section[data-place] h2 { margin-bottom: 16px; }
+a { color: var(--dusk); }
+:focus-visible { outline: 3px solid var(--dusk); outline-offset: 3px; }
+
+.stage {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 6px;
+  background: #000;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.stage img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.stage.split { cursor: ew-resize; touch-action: pan-y; }
+.stage .right { clip-path: inset(0 0 0 var(--at)); }
+.stage:not(.split) :is(.right, .divider, .name) { display: none; }
+.divider { position: absolute; inset: 0 auto 0 var(--at); width: 2px; margin-left: -1px; background: var(--snow); outline: none; }
+.divider::after {
+  content: "\2039\2002\203A";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: var(--snow);
+  color: var(--ground);
+  font-size: 26px;
+  line-height: 1;
+}
+.divider:focus-visible::after { outline: 3px solid var(--dusk); outline-offset: 3px; }
+.name {
+  position: absolute;
+  bottom: 12px;
+  max-width: 45%;
+  padding: 3px 10px;
+  border-radius: 4px;
+  background: rgb(10 18 14 / .82);
+  font-size: 14px;
+  pointer-events: none;
+}
+.name.l { left: 12px; }
+.name.r { right: 12px; }
+.stage:fullscreen { border-radius: 0; aspect-ratio: auto; }
+
+.film { display: flex; gap: 10px; overflow-x: auto; margin: 0; padding: 14px 4px 10px; list-style: none; }
+.film li { flex: 1 0 138px; }
+.film button {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--soft);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+.film img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; margin-bottom: 6px; border-radius: 4px; outline: 3px solid transparent; }
+.film button:hover { color: var(--snow); }
+.film button:hover img { outline-color: var(--line); }
+.film [aria-pressed=true] { color: var(--snow); font-weight: 600; }
+.film [aria-pressed=true] img { outline-color: var(--dusk); }
+.film .against img { outline: 3px dashed var(--soft); }
+
+.tools { display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: center; margin-top: 6px; }
+.tools label { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+.tools :is(select, button) {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: inherit;
+  font: inherit;
+  font-size: 16px;
+  cursor: pointer;
+}
+.tools :is(select, button):hover { border-color: var(--soft); }
+.tools a { display: inline-flex; align-items: center; min-height: 44px; }
+.note { margin-top: 12px; }
+.levels { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 10px 0 0; padding: 0; list-style: none; font-size: 15px; }
+.levels[hidden] { display: none; }
+.levels i { display: inline-block; width: 14px; height: 14px; margin-right: 7px; border-radius: 2px; background: var(--c); vertical-align: -1px; }
+.levels .hatch { background: repeating-linear-gradient(135deg, #fff 0 3px, #2fe5ad 3px 6px); }
+h3 { margin: 26px 0 0; font-size: 20px; }
+section.text { border-top: 1px solid var(--line); }
+section.text p { margin: 14px 0 0; color: var(--snow); }
+.scroll { overflow-x: auto; margin-top: 14px; }
+table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { padding: 8px 28px 8px 0; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+table.kinds { max-width: 900px; }
+.kinds :is(th, td) { white-space: normal; vertical-align: top; }
+.kinds :is(th, td):nth-child(n + 3) { white-space: nowrap; }
+.kinds tbody tr:last-child :is(th, td) { color: var(--dusk); }
+ul.small { max-width: 90ch; margin: 14px 0 0; padding-left: 1.2em; color: var(--soft); font-size: 15px; }
+ul.small li { padding: 2px 0; }
+@media (max-width: 600px) { .kinds :is(th, td) { padding-right: 14px; font-size: 15px; } }
+thead th { color: var(--soft); font-weight: 400; }
+#mods { border-top: 1px solid var(--line); }
+#mods .lead { max-width: 46ch; margin: 14px 0 0; color: var(--snow); font-size: clamp(20px, 2.2vw, 25px); line-height: 1.4; }
+summary { width: fit-content; margin-top: 26px; padding-block: 8px; font-size: 20px; font-weight: 700; cursor: pointer; }
+summary:hover { color: var(--dusk); }
+.mods { columns: 340px; column-gap: 40px; margin: 12px 0 0; padding: 0 0 0 1.2em; color: var(--soft); font-size: 16px; }
+.mods li { break-inside: avoid; padding: 3px 0; overflow-wrap: anywhere; }
+.foliage { columns: auto; font-size: 17px; }
+.foliage a { font-weight: 600; }
+footer { padding-block: 24px 48px; border-top: 1px solid var(--line); color: var(--soft); font-size: 15px; }
+footer p + p { margin-top: 8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Voxel trees in Skyrim</h1>
+  <p>Work in progress: Skyrim&rsquo;s distant trees drawn as voxels instead of billboards. Each voxel stores how full it is, its colour, and the direction of its leaves, so trees keep their volume and are lit by the scene.</p>
+  <p>Inspired by Unreal Engine 5&rsquo;s <a href="https://dev.epicgames.com/documentation/en-us/unreal-engine/nanite-foliage">Nanite Foliage</a> (<a href="https://x.com/DylserX/status/1947538093885821110">voxels made visible by Dylan Browne</a>). The voxelizer and the renderer are written from scratch; the renderer runs inside a modified copy of Community Shaders.</p>
+</header>
+
+<main>
+<section id="falkreath" data-place="falkreath" aria-labelledby="falkreath-title">
+  <h2 id="falkreath-title">Falkreath, pine forest</h2>
+  <noscript><img src="images/falkreath/noon-voxels-1280.webp" alt="Voxel trees at noon" width="1280" height="720" style="max-width:100%;height:auto"><img src="images/falkreath/noon-billboards-1280.webp" alt="Billboards at noon" width="1280" height="720" style="max-width:100%;height:auto"></noscript>
+</section>
+
+<section id="rift" data-place="rift" aria-labelledby="rift-title">
+  <h2 id="rift-title">The Rift, autumn aspens</h2>
+  <noscript><img src="images/rift/noon-voxels-1280.webp" alt="Voxel trees at noon" width="1280" height="720" style="max-width:100%;height:auto"><img src="images/rift/noon-billboards-1280.webp" alt="Billboards at noon" width="1280" height="720" style="max-width:100%;height:auto"></noscript>
+</section>
+
+<section class="text" id="cost" aria-labelledby="cost-title">
+  <h2 id="cost-title">Memory and speed</h2>
+  <h3>Graphics memory</h3>
+  <div class="scroll"><table class="kinds">
+    <thead><tr><th scope="col">Distant trees</th><th scope="col">What is stored</th><th scope="col">Per tree model</th><th scope="col">All together</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Standard billboards</th><td>One flat picture for each kind of tree, colour only</td><td>0.2 MB</td><td>11 MB</td></tr>
+      <tr><th scope="row">HD billboards</th><td>A front and a side view, each with a normal map for the light</td><td>0.7 MB</td><td>43 MB</td></tr>
+      <tr><th scope="row">3D tree models</th><td>A simplified model, copied into the landscape for every single tree</td><td>17 MB</td><td>350 MB</td></tr>
+      <tr><th scope="row">Many-sided impostors</th><td>144 views of each kind of tree, with colour, leaf direction and depth</td><td>15 MB</td><td>880 MB</td></tr>
+      <tr><th scope="row">Voxels, this project</th><td>Voxels at up to seven sizes for each kind of tree</td><td>2.6 MB</td><td>210 MB</td></tr>
+    </tbody>
+  </table></div>
+  <ul class="small">
+    <li>Calculated from file and data sizes, not measured on the card.</li>
+    <li>Voxels: 60 tree models, up to 512 voxels tall. The total includes 50 MB of working space at 2560 &times; 1440. With 256 as the limit, the voxels take 27 MB instead of 158.</li>
+    <li>Standard billboards are the ones in the pictures. <a href="https://dyndolod.info/Help/Ultra-Tree-LOD">DynDOLOD</a> can also make the HD and 3D kinds.</li>
+    <li>3D tree models: trees within 60,000 units, average of both places. Grows with every tree placed.</li>
+    <li>Many-sided impostors: baked for this project as a test, up to 128 pixels per view.</li>
+  </ul>
+  <h3>Frame time</h3>
+  <div class="scroll"><table>
+    <thead><tr><th scope="col">Whole frame</th><th scope="col">Billboards</th><th scope="col">Voxels</th><th scope="col">Difference</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Falkreath</th><td>17.8 ms (56 fps)</td><td>25.4 ms (39 fps)</td><td>+7.6 ms</td></tr>
+      <tr><th scope="row">The Rift</th><td>15.5 ms (64 fps)</td><td>20.1 ms (50 fps)</td><td>+4.6 ms</td></tr>
+    </tbody>
+  </table></div>
+  <ul class="small">
+    <li>GeForce GTX 1070 (8 GB), Ryzen 7 3700X, 2560 &times; 1440. Measured on 26 December 2026 with the build in the pictures.</li>
+    <li>Average of six rounds of three seconds for each, with the camera turning.</li>
+    <li>Not optimized yet. Smooth level changes cost 0.8 to 1.4 ms of the difference, unlimited range about 0.5 ms.</li>
+  </ul>
+</section>
+
+<section id="mods" aria-labelledby="mods-title">
+  <h2 id="mods-title">Mods in these pictures</h2>
+  <p class="lead">Trees by <a href="https://www.nexusmods.com/skyrimspecialedition/mods/50961">Happy Little Trees</a> (T4GTR34UM3R). The voxels are made from its models.</p>
+  <h3>Other trees and plants</h3>
+  <ul class="mods foliage">
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/94462">Fabled Forests</a>, Kojillama: places 5,638 of the 48,432 distant trees</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/57225">More Trees in Cities</a>, NipNipBud: trees in and around the towns</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/44899">Folkvangr - Grass and Landscape Overhaul</a>, Ababmer: grass</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/80687">DrJacopo's - 3D Landscapes and Grass Library</a>, Dr Jacopo: grass and plants</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/42032">DrJacopo's - 3D Pine Grass (Old)</a>, The Community: grass under the pines</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/41312">Cathedral - 3D Mountain Flowers</a>, Jonny Wang: flowers</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/76460">DrJacopo's - 3D Deathbell (Low Poly Nexus Version)</a>, DrJacopo: deathbells</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/56907">Happy Little Trees Add-On - DynDOLOD 3</a>, z929669 dBottle and T4gtr34um3r: distant stumps, driftwood and cliff trees only</li>
+  </ul>
+  <details>
+    <summary>Everything else (179)</summary>
+  <ul class="mods">
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/245">Achievements Mods Enabler</a>, xSHADOWMANx or Sumwunn at github</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/32349">Actor Limit Fix</a>, meh321</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/32444">Address Library for SKSE Plugins</a>, meh321</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/148466">Alt-Tab Stuck Key Fix</a>, Arial6502</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/14398">Animated Clutter SSE</a>, JackMorris</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/110260">Animated Ships</a>, Vicn</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/82395">Animation Queue Fix</a>, Ersh</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/75167">AnimObject Swapper</a>, powerofthree</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/93271">Assorted Animation Fixes</a>, Everglaid</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/32117">Assorted mesh fixes</a>, wankingSkeever</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/54309">Auto Input Switch</a>, Parapets</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/162153">Azurite III CS</a>, Dlizzio</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/42731">Azurite Weathers and Seasons</a>, JonnyWang aka Megaloblast</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/77173">Barter Limit Fix</a>, powerofthree and KernalsEgg</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/60805">Base Object Swapper</a>, powerofthree</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/18967">Better Jumping SE</a>, meh321 and z65536</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/8834">Blended Roads</a>, T4GTR43UM3R</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/901">Book Covers Skyrim</a>, DanielCoffey</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/33261">Bug Fixes SSE</a>, meh321</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/86492">Community Shaders</a>, Community Shaders Team</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/76649">ConsoleUtilSSE NG</a>, Ryan---VersuchDrei</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/81409">Constructible Object Custom Keyword System</a>, Parapets</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/59818">Crash Logger SSE AE VR - PDB support</a>, alandtse</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/179964">CS Lantern Lights - Lanterns of Skyrim II</a>, GoulashConsumer</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/138443">CS Light</a>, Bottle</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/15121">Daedric Armor and Weapon Improvement</a>, GarryG</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/78772">Daedric Shrines - All in One</a></li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/152344">Death Idle Fix</a>, Seb263</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/26913">Depths of Skyrim - An Underwater Overhaul SSE</a>, TheBlackpixel</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/9030">Detailed Rugs</a>, raiserfx</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/14060">Dragon Stalking Fix</a>, sevencardz</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/92454">Dual Casting Fix</a>, powerofthree</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/46507">Dwemer Pipework Reworked</a>, Caleb2 - a k a Anubis</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/175362">Dyn FNIS AA functions</a>, SARDONYX</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/68518">DynDOLOD 3 Alpha</a>, Sheson</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/97720">DynDOLOD DLL NG</a>, Sheson</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/52897">DynDOLOD Resources SE 3</a>, Sheson</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/37085">Embers XD</a>, mindfIux</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/186037">Embers XD - PBR</a>, Leo</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/62089">Engine Fixes NG</a></li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/2357">Enhanced Blood Textures</a>, dDefinder</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/121336">Enhanced Rocks and Mountains - Complex Material and PBR</a>, Leo</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/82410">Environs - Abandoned Abodes</a>, Siberpunk</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/42839">Equip Enchantment Fix</a>, SlavicPotato</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/19181">Expressive Facial Animation -Female Edition-</a>, Niroku</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/19532">Expressive Facial Animation -Male Edition-</a>, Niroku</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/42441">Face Discoloration Fix</a>, Parapets</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/169302">GOG and 1.7 Memory Leak Fix</a>, DwemerEngineer</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/101095">Grass Cache Helper NG</a>, Shizof</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/188628">Grass Optimizations - Community Shaders</a>, DwemerEngineer</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/149011">Hair Specular - Community Shaders</a>, Jiaye</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/12029">High Poly Project</a>, LucidAPs</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/93694">I'm Talkin' Here</a>, AlmightySE</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/73381">Icy Mesh Remaster - Ice Glaciers - LOD - other fixes</a>, RokHel</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/3479">Immersive Armors</a>, Hothtrooper44</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/75891">Immersive Armors Retexture and Mesh Fixes SE</a>, Xavbio</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/17004">Immersive College of Winterhold</a>, Grantyboy050</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/67358">Immersive College of Winterhold Patch Collection</a>, Dispensation and Janquel</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/18957">Immersive Dragons</a>, Rougeshot</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/166044">Imperial Thalmor Stormcloak Patrols Fixes</a></li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/19831">Improved Sparks</a>, powerofthree</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/85702">Inventory Interface Information Injector</a>, Parapets and Jelidity</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/179132">ISL Helper SKSE</a>, Bottle</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/16495">JContainers SE</a>, silvericed</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/65676">JK's College of Winterhold</a>, Jkrojmal</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/67820">JK's College of Winterhold (Immersive or Obscure) Combo Patches</a>, Czasior and Janquel</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/6289">JK's Skyrim</a>, Jkrojmal and Teabag86</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/57038">JS Dragon Claws AE (Anniversary Edition)</a>, johnskyrim</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/33394">JS Shrines of the Divines SE</a>, johnskyrim</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/140293">Kanjs - Giant - Mammoth and Clutter Animated</a>, Kanjs</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/55728">Keyword Item Distributor (KID)</a>, powerofthree</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/30817">Lanterns Of Skyrim II</a>, WiZkiD</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/2017">LeanWolf's Better-Shaped Weapons SE</a>, LeanWolf and masterofshadows</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/127557">Light Placer</a>, powerofthree</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/87521">LOD Model Library for DynDOLOD</a>, Blackread</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/177961">Luma Utility</a>, minizbot2012</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/43158">Lux</a>, GGUNIT</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/113002">Lux - Patch Hub</a>, GGUNIT</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/153919">Lux CS</a>, Bottle</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/56095">Lux Orbis</a>, GGUNIT</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/114169">Lux Orbis - Patch Hub</a>, GGUNIT</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/63588">Lux Via</a>, GGUNIT</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/41857">Majestic Landscapes</a>, T4GTR34UM3R</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/11052">Majestic Mountains</a>, T4GTR34UM3R</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/81018">Majestic Mountains Double-Sided Patch</a>, z929669 and T4gtr34um3r</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/53000">MCM Helper</a>, Parapets</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/189722">MCM Memory - Settings Backup and Restore</a>, Legendman</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/180186">MCM Unlocked</a>, Seb263</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/45597">Mesh Patch for Various Mods</a>, captainlei1993</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/11669">Mfg Fix</a>, Andrelo</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/133568">Mfg Fix NG</a>, KrisV777</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/183073">Mini's Micro-Systems Framework (MMSF)</a>, minizbot2012</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/19250">More Informative Console</a>, Linthar</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/12431">No grass in caves</a>, code1k</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/42161">No Grass In Objects</a>, meh321 DwemerEngineer alandtse</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/77530">Northern Roads</a>, JPSteel2</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/69326">NPC AI Process Position Fix - NG</a>, doodlum</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/2482">NPC's Run and Walk at Your Pace</a>, spicychronoms</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/92109">Open Animation Replacer</a>, Ersh</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/1137">Ordinator - Perks of Skyrim</a>, Enai Siaion</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/99621">Paired Animation Improvements</a>, Ersh</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/133232">Pandora Behaviour Engine Plus</a>, Pandora Behaviour Engine Team</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/77779">Papyrus Tweaks NG</a>, Nightfallstorm</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/13048">PapyrusUtil SE - Modders Scripting Utility Functions</a>, exiledviper meh321</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/65720">Particle Patch</a>, mindflux</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/139889">PBR Hub</a>, Leo</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/120946">PGPatcher</a>, several contributors</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/76493">PlayerPayCrimeGold Tweak (aka No Crime Teleport NG)</a>, dTry and Meridiano</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/22854">powerofthree's Papyrus Extender</a>, powerofthree</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/51073">powerofthree's Tweaks</a>, powerofthree</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/15415">Pretty Gemstones SSE</a>, dailyplanet</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/19080">RaceMenu</a>, Expired</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/26532">Rapid Rocks</a>, Pfuscher</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/69588">Read Or Take SKSE</a>, powerofthree</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/49030">Reforging - To the Masses (Weapons Expansion)</a>, registrant</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/81495">Robber's Gorge Fixes</a>, lilebonymace</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/81587">Rock Traps Trigger Fixes</a>, lilebonymace</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/2276">RUSTIC ANIMATED POTIONS and POISONS</a>, dailyplanet and Gamwich</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/19272">RUSTIC DAEDRA - Special Edition</a>, Gamwich</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/17740">RUSTIC DEATH HOUND and GARGOYLE - Special Edition</a>, Gamwich</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/17639">RUSTIC DRAGON CORPSE - Special Edition</a>, Gamwich</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/17757">RUSTIC ELDERSCROLL - Special Edition</a>, Gamwich</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/18817">RUSTIC FROSTBITE SPIDER - Special Edition</a>, Gamwich</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/17228">RUSTIC FURNITURE - SPECIAL EDITION</a>, Gamwich</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/18107">RUSTIC SPRIGGAN - Special Edition</a>, Gamwich</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/1937">RUSTIC WINDOWS - Special Edition</a>, Gamwich</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/43532">Scrambled Bugs</a>, Magicockerel</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/189511">Scrambled Updates</a>, doodlum</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/97155">Scripts Carefully Reworked Optimized and Tactfully Enhanced (SCROTE) - Simply Optimized Scripts AIO</a>, ferrari365</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/58224">Security Overhaul SKSE - Lock Variations</a>, kreiste-wSkeever-powerofthree</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/62781">Security Overhaul SKSE - Regional Locks</a>, powerofthree - Kreiste - wSkeever</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/59961">Security Overhaul SKSE - Some More Locks</a>, PRieST47</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/152269">Security Overhaul SKSE PBR</a>, KawaiiChamp</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/22801">Sharpening Wheel HD</a>, Pfuscher</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/120352">SKSE Menu Framework</a>, Thiago</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/35421">Skyforge Complete</a>, Knight Life</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/139352">Skylighting - Community Shaders</a>, CS Team</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/20146">Skyrim 2018 by Pfuscher</a>, Pfuscher</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/23283">Skyrim 2019</a>, Pfuscher</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/2347">Skyrim 202X by Pfuscher</a>, Pfuscher</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/17732">Skyrim 3D Rocks</a>, mathy79</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/26138">Skyrim Landscape and Water Fixes</a>, WiZkiD - lilebonymace</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/50129">Skyrim Priority SE AE - CPU Performance FPS Optimizer</a>, Boring3</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/30379">Skyrim Script Extender (SKSE64)</a></li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/12604">SkyUI</a>, SkyUI Team</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/36869">Spell Perk Item Distributor (SPID)</a>, powerofthree-sasnikol</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/86631">Sprint Sneak Movement Speed Fix</a>, SlavicPotato</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/34705">SSE Display Tweaks</a>, SlavicPotato</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/659">Static Mesh Improvement Mod - SMIM</a>, Brumbek</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/44388">Static Mesh improvement Mod - SMIM - Quality Addon</a>, Pfuscher and Brumbek and Rudy</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/55543">Static Mesh Improvement Mod Improvement Mod</a>, Novelyst</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/684">Stones of Barenziah Quest Markers</a>, toaDime</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/159287">Stormcloaks Fight With Thalmor and Penitus Oculatus</a>, lilebonymace</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/3375">Stunning Statues of Skyrim</a>, AnTiWoMaAgNoT</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/148123">Terrain Variation - Community Shaders</a>, davo0411</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/25464">Timing is Everything SE</a>, kryptopyr</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/17561">UIExtensions</a>, Expired</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/122999">Ultimate Optimized Scripts Compilation</a>, CaptainRay</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/14365">Underground - a dungeon texture overhaul</a>, T4GTR34UM3R</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/4819">Unique Border Gates SE</a>, Kelsenellenelvian</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/3334">Unique Uniques SE</a>, InsanitySorrow</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/18115">Unofficial High Definition Audio Project</a>, sharrken</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/21027">Unofficial Material Fix</a>, Elzee</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/266">Unofficial Skyrim Special Edition Patch - USSEP</a>, The Unofficial Patch Project Team</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/1296">Unread Books Glow SSE</a>, duggelz</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/70868">Use or Take SKSE</a>, powerofthree</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/59350">Use Telekinesis on Traps</a>, wankingSkeever</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/145439">Vanaheimr - Landscapes - AIO - Complex Material - PBR</a>, Cl3mus</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/137033">Vanaheimr - Mines and Caves - Complex Material - PBR</a>, Cl3mus</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/115471">Vanaheimr - Mountains - MM - Complex Material - PBR</a>, Cl3mus</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/149148">Vanaheimr - Ore Veins - Complex Material - PBR</a>, Cl3mus</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/148690">Weapons and Armors Remastered - PBR and Complex Materials</a>, Leo</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/30481">WiZkiD Signs</a>, WiZkiD</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/1988">XP32 Maximum Skeleton Special Extended - XPMSSE</a>, Team XPMSE</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/192698">XPMF - Extended Projected Materials Framework</a>, hakasapl</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/3619">xSHADOWMANx's Dll Loader</a>, xSHADOWMANx or Sumwunn at github</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/76892">Yes Im Sure NG</a>, Ryan---VersuchDrei</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/95989">Zero Bounty Hostility Fix - Now as a unnecessary SKSE plugin</a>, wankingSkeever</li>
+    <li><a href="https://www.nexusmods.com/skyrimspecialedition/mods/9138">Zim's Immersive Artifacts</a>, Zim</li>
+  </ul>
+  </details>
+</section>
+</main>
+
+<footer>
+  <p>Unedited screenshots from a development build, 2560 &times; 1440, clear weather, at 7:30, 12:00 and 19:00. The nearest trees are full models in every picture. Not part of the official Community Shaders release.</p>
+</footer>
+
+<script>
+{
+  const shots = [
+    { id: "morning-voxels", name: "Morning, voxels" },
+    { id: "noon-voxels", name: "Noon, voxels", against: "noon-billboards" },
+    { id: "noon-billboards", name: "Noon, billboards", against: "noon-voxels" },
+    { id: "noon-levels", name: "Noon, levels of detail", against: "noon-voxels", note: "Colour shows how many voxels make up a tree\u2019s height. The smaller a tree is on screen, the fewer it gets." },
+    { id: "dusk-voxels", name: "Dusk, voxels", against: "dusk-billboards" },
+    { id: "dusk-billboards", name: "Dusk, billboards", against: "dusk-voxels" },
+  ];
+  const levels = [[512, "#b333ff"], [256, "#3887f9"], [128, "#2fe5ad"], [64, "#96fa50"], [32, "#ffb827"], [16, "#e34613"], [8, "#900d00"]];
+  const byId = (id) => shots.find((s) => s.id === id);
+
+  for (const section of document.querySelectorAll("[data-place]")) {
+    const place = section.dataset.place;
+    const title = section.querySelector("h2").textContent;
+    const file = (id, size = "") => `images/${place}/${id}${size}.webp`;
+    const viewer = document.createElement("div");
+    viewer.innerHTML = `
+      <div class="stage">
+        <img class="left" alt="" draggable="false"><img class="right" alt="" draggable="false">
+        <div class="divider" role="slider" tabindex="0" aria-label="Divider between the two pictures" aria-valuemin="0" aria-valuemax="100"></div>
+        <span class="name l"></span><span class="name r"></span>
+      </div>
+      <ul class="film" aria-label="Pictures of ${title}">${shots.map((s) => `
+        <li><button type="button" data-id="${s.id}"><img src="${file(s.id, "-320")}" alt="" width="320" height="180" draggable="false">${s.name}</button></li>`).join("")}
+      </ul>
+      <div class="tools">
+        <label for="${place}-against">Compare with
+          <select id="${place}-against"><option value="">nothing</option>${shots.map((s) => `<option value="${s.id}">${s.name}</option>`).join("")}</select>
+        </label>
+        <button type="button" class="full">Full screen</button>
+        <a class="open" target="_blank" rel="noopener">Open at full size</a>
+      </div>
+      <p class="note" aria-live="polite"></p>
+      <ul class="levels" aria-label="Voxels along a tree\u2019s height">${levels.map(([n, c]) => `<li><i style="--c:${c}"></i>${n}</li>`).join("")}<li><i class="hatch"></i>striped: coarser, mostly hidden by others</li></ul>`;
+    section.append(viewer);
+
+    const $ = (q) => viewer.querySelector(q);
+    const stage = $(".stage"), left = $(".left"), right = $(".right"), divider = $(".divider"), select = $("select");
+    let main = "noon-voxels", against = "noon-billboards", wanted = true, turn = 0;
+
+    const setDivider = (percent) => {
+      const at = Math.min(100, Math.max(0, percent));
+      stage.style.setProperty("--at", `${at}%`);
+      divider.setAttribute("aria-valuenow", Math.round(at));
+    };
+
+    // Shows a picture only once it is decoded, so the stage never flashes empty.
+    const load = async (id) => {
+      const img = new Image();
+      img.sizes = document.fullscreenElement === stage ? "100vw" : "(min-width: 1352px) 1320px, 100vw";
+      img.srcset = `${file(id, "-1280")} 1280w, ${file(id)} 2560w`;
+      img.src = file(id);
+      await img.decode().catch(() => {});
+      return img;
+    };
+    const put = (img, from, id) => {
+      img.sizes = from.sizes;
+      img.srcset = from.srcset;
+      img.src = from.src;
+      img.alt = `${title}: ${byId(id).name}`;
+    };
+
+    const show = async () => {
+      const mine = ++turn;
+      const [m, a] = [main, against];
+      for (const b of viewer.querySelectorAll(".film button")) {
+        b.setAttribute("aria-pressed", b.dataset.id === m);
+        b.classList.toggle("against", b.dataset.id === a);
+      }
+      select.value = a;
+      for (const o of select.options) {
+        o.disabled = o.value === m;
+      }
+      const note = byId(m).note || "";
+      $(".note").textContent = note;
+      $(".note").hidden = !note;
+      $(".levels").hidden = m !== "noon-levels" && a !== "noon-levels";
+      $(".open").href = file(m);
+      const [one, two] = await Promise.all([load(m), a ? load(a) : null]);
+      if (mine !== turn) {
+        return;
+      }
+      put(left, one, m);
+      if (two) {
+        put(right, two, a);
+        $(".name.l").textContent = byId(m).name;
+        $(".name.r").textContent = byId(a).name;
+        divider.setAttribute("aria-valuetext", `${byId(m).name} on the left, ${byId(a).name} on the right`);
+      }
+      stage.classList.toggle("split", !!two);
+    };
+
+    $(".film").addEventListener("click", (e) => {
+      const button = e.target.closest("button");
+      if (!button) {
+        return;
+      }
+      main = button.dataset.id;
+      against = wanted ? byId(main).against || "" : "";
+      show();
+    });
+    select.addEventListener("change", () => {
+      against = select.value;
+      wanted = against !== "";
+      show();
+    });
+
+    const follow = (e) => {
+      const box = stage.getBoundingClientRect();
+      setDivider((e.clientX - box.left) / box.width * 100);
+    };
+    stage.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || !stage.classList.contains("split")) {
+        return;
+      }
+      stage.setPointerCapture(e.pointerId);
+      follow(e);
+    });
+    stage.addEventListener("pointermove", (e) => {
+      if (stage.hasPointerCapture(e.pointerId)) {
+        follow(e);
+      }
+    });
+    divider.addEventListener("keydown", (e) => {
+      const now = Number(divider.getAttribute("aria-valuenow"));
+      const to = { ArrowLeft: now - 2, ArrowDown: now - 2, ArrowRight: now + 2, ArrowUp: now + 2, PageDown: now - 10, PageUp: now + 10, Home: 0, End: 100 }[e.key];
+      if (to !== undefined) {
+        e.preventDefault();
+        setDivider(to);
+      }
+    });
+
+    if (stage.requestFullscreen) {
+      $(".full").addEventListener("click", () => stage.requestFullscreen().catch(() => {}));
+      stage.addEventListener("fullscreenchange", show);
+    } else {
+      $(".full").remove();
+    }
+
+    setDivider(50);
+    show();
+  }
+}
+</script>
+</body>
+</html>
